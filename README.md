@@ -17,6 +17,7 @@ TypeScript monorepo for the Pangza Express framework.
 | `@pangza/schedule` | Cron jobs |
 | `@pangza/encrypt` | AES helpers |
 | `@pangza/validate` | Parameter validation |
+| `@pangza/api` | API docs UI / OpenAPI / Postman (`EnableApi`) |
 
 Source lives in `packages/*/src` and builds to `packages/*/dist` (`.js` + `.d.ts`).
 

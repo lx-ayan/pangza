@@ -20,6 +20,7 @@ const ORDER = [
   "schedule",
   "encrypt",
   "validate",
+  "api",
 ];
 
 function run(cmd, cwd = root) {
@@ -206,20 +207,12 @@ function main() {
   writeCoreStubs();
   writeCoreBuildTsconfig();
   writeDepTsconfig("auth");
-  writeDepTsconfig("log", {
-    "@pangza/auth": ["../auth/dist/index"],
-    "@pangza/auth/*": ["../auth/dist/*"],
-  });
+  writeDepTsconfig("log");
   writeDepTsconfig("orm", {
     "@pangza/auth": ["../auth/dist/index"],
     "@pangza/auth/*": ["../auth/dist/*"],
   });
-  writeDepTsconfig("redis", {
-    "@pangza/auth": ["../auth/dist/index"],
-    "@pangza/auth/*": ["../auth/dist/*"],
-    "@pangza/log": ["../log/dist/index"],
-    "@pangza/log/*": ["../log/dist/*"],
-  });
+  writeDepTsconfig("redis");
   writeDepTsconfig("schedule", {
     "@pangza/orm": ["../orm/dist/index"],
     "@pangza/orm/*": ["../orm/dist/*"],
@@ -259,6 +252,23 @@ function main() {
       console.error(`[build:lib] missing ${indexJs}`);
       process.exit(1);
     }
+
+    // @pangza/api：再构建 Vue 文档 UI → dist/ui
+    if (dir === "api") {
+      const uiPkg = path.join(pkgDir, "ui", "package.json");
+      if (fs.existsSync(uiPkg)) {
+        if (!fs.existsSync(path.join(pkgDir, "ui", "node_modules"))) {
+          run("npm install", path.join(pkgDir, "ui"));
+        }
+        run("npm run build", path.join(pkgDir, "ui"));
+        const uiIndex = path.join(pkgDir, "dist", "ui", "index.html");
+        if (!fs.existsSync(uiIndex)) {
+          console.error(`[build:lib] missing ${uiIndex}`);
+          process.exit(1);
+        }
+      }
+    }
+
     console.log(`[build:lib] built @pangza/${dir}`);
   }
 

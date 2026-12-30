@@ -7,10 +7,12 @@ import { MAPPER_DELEGATE_METHODS } from "./iocTypes";
 const MAPPER_BEAN_KEY = Symbol.for("pangza.service.mapperBean");
 
 /**
- * 构造器注入（Inversify `@inject`），Token 为类 / 字符串 / Symbol。
+ * 构造器 / 属性注入（Inversify `@inject`）。
+ * 类类型依赖可省略：`constructor(readonly userService: UserService) {}`
+ *（容器会按 design:paramtypes 自动 inject）。接口、字符串、Symbol 仍须显式 `@Inject(Token)`。
  *
  * @example
- * constructor(@Inject(UserService) private mapper: UserService) {}
+ * constructor(readonly userService: UserService) {}
  * constructor(@Inject("uploadPath") private path: string) {}
  */
 export const Inject = inject;

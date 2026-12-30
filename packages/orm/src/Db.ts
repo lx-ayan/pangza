@@ -8,9 +8,8 @@ import {
 } from "./DataSource";
 import { getDialect } from "./dialect";
 import {
-  mssqlConfig,
   mysqlConfig,
-  postgresqlConfig,
+  namedDatasourceConfigs,
 } from "@pangza/core/config";
 
 export type { DataSourceConfig, DbType, Dialect };
@@ -23,16 +22,15 @@ export type MysqlConfig = DataSourceConfig;
  * 多数据源门面（默认名 default）。
  *
  * @example
- * // 默认库（项目根目录 application*.yaml 的 datasource.default）
+ * // 默认库（application.yaml 的 datasource.default）
  * await Db.query("SELECT 1")
  *
- * // 注册 PostgreSQL
+ * // YAML 其它键自动注册（host 非空）：datasource.mysql → 名 "mysql"
+ * // @Mapper(Product, { datasource: "mysql" })
+ *
+ * // 也可编程注册
  * Db.register("pg", { type: "postgresql", host: "127.0.0.1", database: "app", user: "postgres", password: "x" })
  * await Db.queryOn("pg", 'SELECT * FROM "user" WHERE id = ?', [1])
- *
- * // Mapper / 装饰器指定数据源
- * @Mapper(UserEntity, { datasource: "pg" })
- * @Select("SELECT ...", { datasource: "pg" })
  */
 class Db {
   private static readonly sources = new Map<string, DataSource>();
@@ -56,12 +54,13 @@ class Db {
   }
 
   /**
-   * 确保默认数据源（YAML `datasource.default`，type 未写则 mysql）；
-   * 并按需注册 postgresql / sqlserver 命名源。
+   * 确保 YAML `datasource.*` 已按键名自动注册：
+   * - `default` 始终注册（host 空则 127.0.0.1）
+   * - 其它键：host 非空且未 `enabled: false` 时注册，键名即数据源名
    */
   static ensureDefault(): DataSource {
+    this.registerFromYaml();
     if (!this.sources.has(this.DEFAULT)) {
-      // mysqlConfig 实为 datasource.default 的解析结果，type 可为 postgresql / sqlserver
       this.register(this.DEFAULT, {
         name: this.DEFAULT,
         type: mysqlConfig.type || "mysql",
@@ -73,34 +72,23 @@ class Db {
         connectionLimit: mysqlConfig.connectionLimit,
       });
     }
-    this.registerOptionalFromEnv();
     return this.sources.get(this.DEFAULT)!;
   }
 
-  /** YAML 中 postgresql / sqlserver 的 host 非空时自动注册命名数据源 */
-  private static registerOptionalFromEnv(): void {
-    if (postgresqlConfig.host && !this.sources.has("postgresql")) {
-      this.register("postgresql", {
-        name: "postgresql",
-        type: "postgresql",
-        host: postgresqlConfig.host,
-        port: postgresqlConfig.port,
-        user: postgresqlConfig.user,
-        password: postgresqlConfig.password,
-        database: postgresqlConfig.database,
-        connectionLimit: postgresqlConfig.connectionLimit,
-      });
-    }
-    if (mssqlConfig.host && !this.sources.has("sqlserver")) {
-      this.register("sqlserver", {
-        name: "sqlserver",
-        type: "sqlserver",
-        host: mssqlConfig.host,
-        port: mssqlConfig.port,
-        user: mssqlConfig.user,
-        password: mssqlConfig.password,
-        database: mssqlConfig.database,
-        connectionLimit: mssqlConfig.connectionLimit,
+  /** 扫描 namedDatasourceConfigs，把 autoRegister 的源挂进 Db（已存在则跳过，不覆盖手工 register） */
+  private static registerFromYaml(): void {
+    for (const cfg of namedDatasourceConfigs) {
+      if (!cfg.autoRegister) continue;
+      if (this.sources.has(cfg.name)) continue;
+      this.register(cfg.name, {
+        name: cfg.name,
+        type: cfg.type || "mysql",
+        host: cfg.host,
+        port: cfg.port,
+        user: cfg.user,
+        password: cfg.password,
+        database: cfg.database,
+        connectionLimit: cfg.connectionLimit,
       });
     }
   }
@@ -109,12 +97,15 @@ class Db {
     if (name === this.DEFAULT) {
       return this.ensureDefault();
     }
-    const ds = this.sources.get(name);
+    let ds = this.sources.get(name);
     if (!ds) {
       this.ensureDefault();
+      ds = this.sources.get(name);
+    }
+    if (!ds) {
       const registered = [...this.sources.keys()].join(", ") || "(无)";
       throw new Error(
-        `未注册数据源 [${name}]。已注册: ${registered}。请先 Db.register("${name}", { type, host, ... })`
+        `未注册数据源 [${name}]。已注册: ${registered}。请在 application.yaml 配置 datasource.${name}（host 非空），或 Db.register("${name}", { type, host, ... })`
       );
     }
     return ds;

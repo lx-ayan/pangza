@@ -25,7 +25,9 @@ export function resolveCallbackArgs(
 
 /**
  * flux / raw：支持 @RequestBody 等注入，同时保证能拿到 res。
- * - 无参数装饰器：固定 (req, res)
+ * - 无参数装饰器：
+ *   - 配了 paramType → (按 paramType 解析的值, res)，如 BODY → (req.body, res)
+ *   - 未配 → 固定 (req, res)
  * - 有装饰器：已标注的按来源注入；未标注的按顺序补 req / res
  *   （1 个未标注 → res；多个 → 第一个 req，其余 res）
  */
@@ -37,6 +39,9 @@ export function resolveRawCallbackArgs(
 ): unknown[] {
   const metas = option?.params;
   if (!metas || metas.length === 0) {
+    if (option?.paramType) {
+      return [resolveCallbackArg(req, option), res];
+    }
     return [req, res];
   }
 

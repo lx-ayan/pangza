@@ -1,4 +1,3 @@
-import type { LogRecordOption } from "@pangza/log";
 import type { AuthCheckMode } from "@pangza/auth";
 import type {
   RateLimitOption,
@@ -37,8 +36,99 @@ export interface MethodParamMeta {
   name?: string;
 }
 
-/** 路由级鉴权 / 入参 / 日志 / 限流 / 防重复提交配置 */
+/**
+ * `Application.getApp().get|post|put|delete(path, handler)` 的返回值，
+ * 再交给 `Application.registerRoute(def, option)` 挂入框架路由管道。
+ */
+export interface ExpressRouteDef {
+  readonly __pangzaRoute: true;
+  method: "get" | "post" | "put" | "delete";
+  path: string;
+  handler: (...args: any[]) => any;
+}
+
+/** getApp() 上用于定义框架路由的 HTTP 方法（返回 ExpressRouteDef） */
+export type ExpressRouteMethod = (
+  path: string,
+  handler: (...args: any[]) => any
+) => ExpressRouteDef;
+
+/** 文档参数位置（写入 OpenAPI） */
+export type RouteApiParamIn =
+  | "path"
+  | "query"
+  | "header"
+  | "cookie"
+  | "body";
+
+/** 文档参数类型（写入 OpenAPI schema.type） */
+export type RouteApiParamType =
+  | "string"
+  | "number"
+  | "integer"
+  | "boolean"
+  | "array"
+  | "object"
+  | "file";
+
+/** 单个接口参数的文档描述 */
+export interface RouteApiParam {
+  /** 参数名 */
+  name: string;
+  /**
+   * 参数位置；省略时：路径里有 `:name` → path，否则 query。
+   * `body` 会写入 requestBody.properties。
+   */
+  in?: RouteApiParamIn;
+  /** 参数说明 */
+  description?: string;
+  /** 参数类型，默认 string */
+  type?: RouteApiParamType;
+  /** 是否必填；path 参数默认 true，其余默认 false */
+  required?: boolean;
+  /** 示例值 */
+  example?: unknown;
+}
+
+/**
+ * 路由级接口文档（供 @pangza/api 生成 OpenAPI / 文档页）。
+ *
+ * @example
+ * Application.registerRoute(
+ *   Application.getApp().get('/api/order/get', handler),
+ *   {
+ *     api: {
+ *       summary: '查询订单',
+ *       description: '按订单号查询详情',
+ *       params: [
+ *         { name: 'orderId', in: 'query', type: 'string', required: true, description: '订单号' },
+ *       ],
+ *     },
+ *   }
+ * );
+ */
+export interface RouteApiOption {
+  /** 接口摘要（列表标题） */
+  summary?: string;
+  /** 接口详细说明 */
+  description?: string;
+  /** 文档分组；不传则用 Controller 名或路径首段 */
+  tags?: string[];
+  /** 操作 ID；不传则自动生成 */
+  operationId?: string;
+  /** 参数列表：描述 / 类型 / 是否必填 */
+  params?: RouteApiParam[];
+  /** 标记为弃用 */
+  deprecated?: boolean;
+}
+
+/** 路由级鉴权 / 入参 / 日志 / 限流 / 防重复提交 / 文档配置 */
 export interface RouteOption {
+  /**
+   * 接口文档元数据（描述、参数类型、是否必填等）。
+   * 仅影响 @pangza/api 文档，不影响运行时校验。
+   */
+  api?: RouteApiOption;
   auth?: {
     /** 需要的权限（需已注册 Auth） */
     permissions?: string[];
@@ -58,11 +148,6 @@ export interface RouteOption {
     permissionMode?: AuthCheckMode;
   };
   /**
-   * 操作日志：注册 Log 模块后生效。
-   * 传 `{}` 或具体 title/business；ignore:true 跳过。
-   */
-  log?: LogRecordOption;
-  /**
    * 接口限流（Redis Lua，对齐 Java @RateLimiter）。
    * 传 `{}` 使用默认 time=2/count=1。
    */
@@ -72,19 +157,22 @@ export interface RouteOption {
    * 传 `{}` 使用默认 interval=3000ms。
    */
   repeatSubmit?: RepeatSubmitOption;
-  /** 回调入参来源；不传则仍传入 req（无参数装饰器时生效） */
+  /**
+   * 回调入参来源；无参数装饰器时生效。
+   * 普通路由：单参为该来源；flux/raw：第一参为该来源，第二参仍为 res。
+   */
   paramType?: ParamType;
   /** 参数装饰器元数据；有则按形参逐个注入 */
   params?: MethodParamMeta[];
   /**
-   * 为 true 时不包装 ResponseData，回调签名为 (req, res)：
-   * 用于文件下载 / 流式响应等。
+   * 为 true 时不包装 ResponseData。无装饰器时默认 (req, res)；
+   * 配 paramType 时为 (body|query|…, res)。用于文件下载 / 流式响应等。
    */
   raw?: boolean;
   /**
-   * 为 true 时按 SSE 返回：自动写好 event-stream 头，回调签名 (req, res)，
-   * 业务侧只需 `res.write('data: ...\\n\\n')` / `res.end()`。
-   * 等价于 raw + 默认 SSE 头（也可用 `@Flux()`）。
+   * 为 true 时按 SSE 返回：自动写好 event-stream 头。
+   * 无装饰器时默认 (req, res)；配 paramType 时第一参按来源注入、第二参 res。
+   * 业务侧 `res.write('data: ...\\n\\n')` / `res.end()`。也可用 `@Flux()`。
    */
   flux?: boolean;
   /** @Validate 开启入参校验 */

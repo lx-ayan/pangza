@@ -1,16 +1,12 @@
 import { NextFunction, Request, Response } from "express";
-import { configureLog } from "./recorder";
 import { LOG_MIDDLEWARE_FLAG } from "./flag";
-import type { LogModuleOptions } from "./types";
 
 /**
- * Log 模块工厂（对齐 Auth）。
- * 通过 Application.registry(Log()) 注册后，
- * 路由 option.log / @Log 才会真正落库。
+ * @deprecated 操作日志入库已移出框架（属业务能力）。
+ * 保留空中间件以免旧项目 `Application.registry(Log())` 启动失败。
+ * 客户端 IP 请用 `@pangza/core` 的 `getClientIp`。
  */
-export default function Log(options: LogModuleOptions = {}) {
-  configureLog(options);
-
+export default function Log(_options: Record<string, unknown> = {}) {
   const middleware = (_req: Request, _res: Response, next: NextFunction) => {
     next();
   };
@@ -25,22 +21,40 @@ export default function Log(options: LogModuleOptions = {}) {
 
 export { LOG_MIDDLEWARE_FLAG } from "./flag";
 export {
-  configureLog,
-  recordOperationLog,
-  isLogRegistered,
-  getLogOptions,
-} from "./recorder";
-export {
   getClientIp,
   resolveIpAddress,
   normalizeIp,
   isInternalIp,
 } from "./ip";
-export { BusinessType, OperType } from "./types";
-export type {
-  LogModuleOptions,
-  LogRecordOption,
-  BusinessTypeValue,
-  OperTypeValue,
-  OperationLogRecord,
-} from "./types";
+
+/** @deprecated 已无落库；恒为 false */
+export function isLogRegistered(): boolean {
+  return false;
+}
+
+/** @deprecated 已无落库 */
+export function configureLog(_options?: Record<string, unknown>): void {}
+
+/** @deprecated 已无落库，空操作 */
+export async function recordOperationLog(_ctx?: unknown): Promise<void> {}
+
+/** @deprecated */
+export const BusinessType = {
+  CREATE: 0,
+  UPDATE: 1,
+  DELETE: 2,
+  READ: 3,
+  LIST: 4,
+  UPLOAD: 5,
+  EXPORT: 6,
+  IMPORT: 7,
+  LOGIN: 8,
+  OTHER: 9,
+} as const;
+
+/** @deprecated */
+export const OperType = {
+  MOBILE: 0,
+  PC: 1,
+  OTHER: 2,
+} as const;

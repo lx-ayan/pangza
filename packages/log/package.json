@@ -1,8 +1,8 @@
 {
   "name": "@pangza/log",
-  "version": "1.1.8",
+  "version": "1.2.0",
   "license": "MIT",
-  "description": "操作审计日志",
+  "description": "Deprecated stub — oper-log persistence removed from framework; IP helpers live in @pangza/core",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -12,6 +12,11 @@
       "default": "./dist/index.js"
     },
     "./package.json": "./package.json",
+    "./ip": {
+      "types": "./dist/ip.d.ts",
+      "require": "./dist/ip.js",
+      "default": "./dist/ip.js"
+    },
     "./*": {
       "types": "./dist/*.d.ts",
       "require": "./dist/*.js",
@@ -27,8 +32,7 @@
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
   },
   "dependencies": {
-    "@pangza/core": "workspace:*",
-    "ip2region": "^2.3.0"
+    "@pangza/core": "workspace:*"
   },
   "publishConfig": {
     "access": "public"

@@ -13,18 +13,6 @@
       "@pangza/core/*": [
         "../core/dist/*"
       ],
-      "@pangza/auth": [
-        "../auth/dist/index"
-      ],
-      "@pangza/auth/*": [
-        "../auth/dist/*"
-      ],
-      "@pangza/log": [
-        "../log/dist/index"
-      ],
-      "@pangza/log/*": [
-        "../log/dist/*"
-      ],
       "inversify": [
         "../core/node_modules/inversify/lib/index.d.ts",
         "../../node_modules/inversify/lib/index.d.ts"

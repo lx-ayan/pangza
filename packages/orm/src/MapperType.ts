@@ -8,6 +8,11 @@ function notWired(name: string): never {
 /**
  * Mapper 类型基类：提供与 BaseMapper 对齐的方法签名。
  * 实际实现由 @Mapper(table | Entity) 覆盖原型方法。
+ *
+ * @example
+ * @Mapper(ProductEntity)
+ * class ProductMapper extends MapperType<ProductEntity> {}
+ * // selectList / selectOne 返回 ProductEntity，不是 Record
  */
 export class MapperType<T extends Record<string, any> = Record<string, any>> {
   selectById(_id: string | number): Promise<T | null> {
@@ -16,7 +21,10 @@ export class MapperType<T extends Record<string, any> = Record<string, any>> {
   selectOne(_wrapper?: QueryWrapper): Promise<T | null> {
     return notWired("selectOne");
   }
-  selectList(_wrapper?: QueryWrapper, _limit?: number): Promise<T[]> {
+  selectList(
+    _wrapper?: QueryWrapper,
+    _limit?: number,
+  ): Promise<T[]> {
     return notWired("selectList");
   }
   selectCount(_wrapper?: QueryWrapper): Promise<number> {

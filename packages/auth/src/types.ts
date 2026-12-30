@@ -42,17 +42,38 @@ export interface AuthSession {
   lastActiveTime: number;
 }
 
-/** Redis 封装类形态（传入 Auth 的 redis 属性） */
-export type AuthRedisClient = {
+/**
+ * Auth 会话存储所需的 Redis 能力（可自定义实现）。
+ *
+ * - 可直接传 `@pangza/redis` 的 `Redis` 类
+ * - 也可用自有客户端实现本接口后传入 `Auth({ redis })`
+ *
+ * 键约定（由框架写入）：`auth:token:{token}`、`auth:uid:{loginId}`
+ */
+export interface AuthRedisClient {
+  /** 写入 JSON；`ttlSeconds` 有值时设置过期（秒） */
   setJSON(key: string, value: unknown, ttlSeconds?: number): Promise<void>;
+  /** 读取 JSON；不存在返回 `null` */
   getJSON<T = unknown>(key: string): Promise<T | null>;
+  /** 删除一个或多个 key，返回删除个数 */
   del(...keys: string[]): Promise<number>;
+  /** 集合添加 member */
   sAdd(key: string, ...members: string[]): Promise<number>;
+  /** 集合全部 member */
   sMembers(key: string): Promise<string[]>;
+  /** 集合移除 member */
   sRem(key: string, ...members: string[]): Promise<number>;
+  /**
+   * 设置 key 过期秒数（可选，但多端登录清理 uid set 时建议实现）。
+   * 不实现则 uid 集合可能残留幽灵 member。
+   */
   expire?(key: string, ttlSeconds: number): Promise<boolean>;
+  /**
+   * 剩余 TTL 秒数（可选）：`-1` 永不过期，`-2` 不存在。
+   * 与 `expire` 配合，多端登录时只延长、不缩短 uid set 过期。
+   */
   ttl?(key: string): Promise<number>;
-};
+}
 
 /** 登录额外参数 */
 export interface LoginOptions {
@@ -113,9 +134,10 @@ export interface AuthOptions {
   /** 不注入鉴权上下文的路径（支持通配：`/api/pub/**`、`/api/pub/*`、尾部 `*`） */
   ignore?: string[];
   /**
-   * 传入封装好的 Redis 类后，会话优先走 Redis；
+   * 会话 Redis：传 `@pangza/redis` 的 `Redis`，或实现 {@link AuthRedisClient} 的自定义客户端。
    * 不传则使用内存存储。
-   * 例：Auth({ redis: Redis })
+   * @example Auth({ redis: Redis })
+   * @example Auth({ redis: myAuthRedis })
    */
   redis?: AuthRedisClient;
   /** 是否从 Cookie 读取 token（tokenName），默认 true */

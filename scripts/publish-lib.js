@@ -23,6 +23,7 @@ const PACKAGES = [
   "packages/schedule",
   "packages/encrypt",
   "packages/validate",
+  "packages/api",
 ];
 
 const DEP_FIELDS = [

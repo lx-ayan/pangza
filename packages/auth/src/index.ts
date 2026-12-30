@@ -167,6 +167,7 @@ export {
 export { createAuthToken, generateStyleToken, verifyAuthToken } from "./token";
 export type {
   AuthOptions,
+  AuthRedisClient,
   AuthSession,
   LoginId,
   LoginOptions,

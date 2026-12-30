@@ -1,8 +1,7 @@
 import { createHash } from "crypto";
 import type { Request } from "express";
+import { getClientIp, optionalRequire } from "@pangza/core";
 import Redis from "./Redis";
-import { getClientIp } from "@pangza/log/ip";
-import { AuthUtil } from "@pangza/auth";
 import { GuardError } from "./errors";
 import {
   RATE_LIMIT_KEY,
@@ -11,6 +10,27 @@ import {
   type RateLimitOption,
   type RepeatSubmitOption,
 } from "./types";
+
+type AuthUtilLike = {
+  getLoginIdDefaultNull?: () => Promise<string | number | null>;
+};
+
+function authUtil(): AuthUtilLike | null {
+  const mod = optionalRequire<{ AuthUtil?: AuthUtilLike }>("@pangza/auth");
+  return mod?.AuthUtil ?? null;
+}
+
+/** 未安装 @pangza/auth 时按 anonymous，不强制依赖 auth */
+async function resolveLoginId(): Promise<string> {
+  try {
+    const util = authUtil();
+    if (!util?.getLoginIdDefaultNull) return "anonymous";
+    const id = await util.getLoginIdDefaultNull();
+    return id != null && String(id) !== "" ? String(id) : "anonymous";
+  } catch {
+    return "anonymous";
+  }
+}
 
 async function buildRateLimitKey(
   option: RateLimitOption,
@@ -23,9 +43,7 @@ async function buildRateLimitKey(
   if (type === RateLimiterType.IP || type === "IP") {
     key += `${getClientIp(req)}-`;
   } else if (type === RateLimiterType.USER || type === "USER") {
-    const loginId =
-      (await AuthUtil.getLoginIdDefaultNull()) ?? "anonymous";
-    key += `${loginId}-`;
+    key += `${await resolveLoginId()}-`;
   }
   const controller = meta.controllerName || "Anonymous";
   const handler = meta.handlerName || req.path;
@@ -81,14 +99,14 @@ function hashParams(raw: string): string {
 }
 
 async function buildRepeatBaseKey(req: Request): Promise<string> {
-  const loginId =
-    (await AuthUtil.getLoginIdDefaultNull()) ?? "anonymous";
+  const loginId = await resolveLoginId();
   return `${REPEAT_SUBMIT_KEY}${req.originalUrl || req.url || req.path}:${loginId}`;
 }
 
 /**
  * 防重复提交（对齐 Java RepeatSubmitInterceptor）。
  * 用 SET NX PX 原子占坑：同 URL + 用户 + 参数指纹在 interval 内只能成功一次，无竞态。
+ * 未安装 auth 时用户维度为 anonymous。
  */
 export async function applyRepeatSubmit(
   option: RepeatSubmitOption | undefined,

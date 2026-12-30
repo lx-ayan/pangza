@@ -1,7 +1,6 @@
 import "reflect-metadata";
 import type { RouteOption } from "./types";
 import type { AuthCheckMode } from "@pangza/auth";
-import type { LogRecordOption } from "@pangza/log";
 import {
   getConfigValue,
   parseValueExpression,
@@ -11,7 +10,6 @@ import {
   addControllerRoute,
   addMethodParam,
   mergeMethodAuth,
-  mergeMethodLog,
   mergeMethodFlux,
   setControllerPrefix,
   normalizeMappingPath,
@@ -110,16 +108,6 @@ export function AuthIgnore(): MethodDecorator {
     mergeMethodAuth((target as object).constructor, String(propertyKey), {
       ignore: true,
     });
-  };
-}
-
-/**
- * 操作日志装饰器（需 Application.registry(Log())）。
- * @example @Log({ title: '系统登录', business: BusinessType.LOGIN })
- */
-export function Log(option: LogRecordOption = {}): MethodDecorator {
-  return (target, propertyKey) => {
-    mergeMethodLog((target as object).constructor, String(propertyKey), option);
   };
 }
 

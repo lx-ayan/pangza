@@ -54,7 +54,7 @@ export class RedissonAtomicLong implements RAtomicLong {
   }
 
   async get(): Promise<number> {
-    const v = await Redis.get(this.k());
+    const v = (await Redis.get(this.k())) as string | null;
     return v == null ? 0 : Number(v);
   }
 
@@ -103,7 +103,7 @@ export class RedissonBucket<T = unknown> implements RBucket<T> {
   }
 
   async get(): Promise<T | null> {
-    return Redis.getJSON<T>(this.k());
+    return (await Redis.getJSON<T>(this.k())) as T | null;
   }
 
   async set(value: T, ttlSeconds?: number): Promise<void> {

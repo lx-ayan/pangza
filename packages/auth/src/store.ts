@@ -1,4 +1,4 @@
-import type { AuthSession, LoginId } from "./types";
+import type { AuthRedisClient, AuthSession, LoginId } from "./types";
 
 /** 会话存储抽象：内存 / Redis 统一接口 */
 export interface SessionStore {
@@ -68,18 +68,8 @@ export class MemoryStore implements SessionStore {
   }
 }
 
-/** Redis 静态方法最小约定（与封装的 Redis 类对齐） */
-export type RedisLike = {
-  setJSON(key: string, value: unknown, ttlSeconds?: number): Promise<void>;
-  getJSON<T = unknown>(key: string): Promise<T | null>;
-  del(...keys: string[]): Promise<number>;
-  sAdd(key: string, ...members: string[]): Promise<number>;
-  sMembers(key: string): Promise<string[]>;
-  sRem(key: string, ...members: string[]): Promise<number>;
-  expire?(key: string, ttlSeconds: number): Promise<boolean>;
-  /** 剩余秒数；-1 永不过期，-2 不存在 */
-  ttl?(key: string): Promise<number>;
-};
+/** @deprecated 请用 {@link AuthRedisClient} */
+export type RedisLike = AuthRedisClient;
 
 /**
  * Redis 会话仓库（优先使用）。
@@ -88,7 +78,7 @@ export type RedisLike = {
  * - auth:uid:{loginId} -> token 集合
  */
 export class RedisStore implements SessionStore {
-  constructor(private readonly redis: RedisLike) {}
+  constructor(private readonly redis: AuthRedisClient) {}
 
   private tokenKey(token: string) {
     return `auth:token:${token}`;

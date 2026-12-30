@@ -1,6 +1,5 @@
 import "reflect-metadata";
 import type { MethodParamMeta, RouteOption } from "./types";
-import type { LogRecordOption } from "@pangza/log";
 import type {
   RateLimitOption,
   RepeatSubmitOption,
@@ -20,7 +19,6 @@ export interface RouteMeta {
 const PREFIX_KEY = Symbol.for("pangza.controller.prefix");
 const ROUTES_KEY = Symbol.for("pangza.controller.routes");
 const AUTH_KEY = Symbol.for("pangza.controller.methodAuth");
-const LOG_KEY = Symbol.for("pangza.controller.methodLog");
 const RATE_LIMIT_KEY = Symbol.for("pangza.controller.methodRateLimit");
 const REPEAT_SUBMIT_KEY = Symbol.for("pangza.controller.methodRepeatSubmit");
 const PARAMS_KEY = Symbol.for("pangza.controller.methodParams");
@@ -47,7 +45,6 @@ export function getControllerRoutes(ctor: Function): RouteMeta[] {
 export function addControllerRoute(ctor: Function, meta: RouteMeta): void {
   const routes = getControllerRoutes(ctor);
   const auth = getMethodAuth(ctor, meta.handlerName);
-  const log = getMethodLog(ctor, meta.handlerName);
   const rateLimit = getMethodRateLimit(ctor, meta.handlerName);
   const repeatSubmit = getMethodRepeatSubmit(ctor, meta.handlerName);
   const params = getMethodParams(ctor, meta.handlerName);
@@ -56,7 +53,6 @@ export function addControllerRoute(ctor: Function, meta: RouteMeta): void {
   const flux = getMethodFlux(ctor, meta.handlerName);
   let option = mergeRouteOption(meta.option, {
     auth,
-    log,
     rateLimit,
     repeatSubmit,
     validate,
@@ -147,30 +143,6 @@ export function mergeMethodAuth(
   map[handlerName] = mergeAuth(map[handlerName], patch);
   Reflect.defineMetadata(AUTH_KEY, map, ctor);
   rewriteRouteOption(ctor, handlerName, { auth: map[handlerName] });
-}
-
-export function getMethodLog(
-  ctor: Function,
-  handlerName: string
-): LogRecordOption | undefined {
-  const map =
-    (Reflect.getMetadata(LOG_KEY, ctor) as Record<string, LogRecordOption>) ??
-    {};
-  return map[handlerName];
-}
-
-/** 合并 @Log 到方法元数据，并回写已注册路由 */
-export function mergeMethodLog(
-  ctor: Function,
-  handlerName: string,
-  patch: LogRecordOption
-): void {
-  const map =
-    (Reflect.getMetadata(LOG_KEY, ctor) as Record<string, LogRecordOption>) ??
-    {};
-  map[handlerName] = { ...(map[handlerName] ?? {}), ...patch };
-  Reflect.defineMetadata(LOG_KEY, map, ctor);
-  rewriteRouteOption(ctor, handlerName, { log: map[handlerName] });
 }
 
 export function getMethodRateLimit(
@@ -327,7 +299,6 @@ function mergeRouteOption(
   option: RouteOption | undefined,
   patch: {
     auth?: NonNullable<RouteOption["auth"]>;
-    log?: LogRecordOption;
     rateLimit?: RateLimitOption;
     repeatSubmit?: RepeatSubmitOption;
     validate?: boolean;
@@ -337,7 +308,6 @@ function mergeRouteOption(
 ): RouteOption | undefined {
   if (
     !patch.auth &&
-    !patch.log &&
     !patch.rateLimit &&
     !patch.repeatSubmit &&
     patch.validate === undefined &&
@@ -351,9 +321,6 @@ function mergeRouteOption(
     auth: patch.auth
       ? mergeAuth(option?.auth, patch.auth)
       : option?.auth,
-    log: patch.log
-      ? { ...(option?.log ?? {}), ...patch.log }
-      : option?.log,
     rateLimit: patch.rateLimit
       ? { ...(option?.rateLimit ?? {}), ...patch.rateLimit }
       : option?.rateLimit,

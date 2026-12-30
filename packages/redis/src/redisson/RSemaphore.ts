@@ -28,7 +28,7 @@ export class RedissonSemaphore implements RSemaphore {
   }
 
   async availablePermits(): Promise<number> {
-    const v = await Redis.get(`semaphore:${this.name}`);
+    const v = (await Redis.get(`semaphore:${this.name}`)) as string | null;
     return v == null ? 0 : Number(v);
   }
 
