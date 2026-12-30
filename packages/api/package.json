@@ -2,7 +2,18 @@
   "name": "@pangza/api",
   "version": "1.2.0",
   "license": "MIT",
-  "description": "API docs (OpenAPI / Swagger-style UI, Postman & Apifox import-export)",
+  "description": "Pangza API docs: EnableApi OpenAPI 3 + Vue3 docs UI and Postman export",
+  "homepage": "https://pangza-express-admin.pages.dev/",
+  "keywords": [
+    "pangza",
+    "openapi",
+    "swagger",
+    "api-docs",
+    "postman",
+    "express",
+    "typescript",
+    "vue3"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
