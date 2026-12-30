@@ -396,13 +396,60 @@ class Redis {
     await this.set(key, JSON.stringify(value), ttlSeconds);
   }
 
-  static async get(key: string): Promise<string | null> {
-    const client = await this.ensureReady();
-    return client.get(this.key(key));
+  /** 是否含 Redis 通配符 `*` / `?` / `[` */
+  static hasGlob(pattern: string): boolean {
+    return /[*?\[]/.test(String(pattern ?? ""));
   }
 
-  static async getJSON<T = unknown>(key: string): Promise<T | null> {
-    const raw = await this.get(key);
+  /** SCAN + MGET；与匹配 key 同序，缺值为 null */
+  private static async mgetByPattern(
+    pattern: string
+  ): Promise<(string | null)[]> {
+    const fullKeys = await this.scanKeys(pattern, { stripPrefix: false });
+    if (!fullKeys.length) return [];
+    const client = await this.ensureReady();
+    const values = (await client.mGet(fullKeys)) as (string | null)[];
+    return (values ?? []).map((v) => (v == null ? null : String(v)));
+  }
+
+  /**
+   * 读字符串。
+   * - 普通 key → `string | null`
+   * - 含通配符（如 `key1:key2:*`）→ SCAN+MGET，返回 `(string | null)[]`
+   */
+  static async get(
+    keyOrPattern: string
+  ): Promise<string | null | (string | null)[]> {
+    if (this.hasGlob(keyOrPattern)) {
+      return this.mgetByPattern(keyOrPattern);
+    }
+    const client = await this.ensureReady();
+    return client.get(this.key(keyOrPattern));
+  }
+
+  /**
+   * 读 JSON。
+   * - 普通 key → `T | null`
+   * - 含通配符 → `T[]`（跳过空值与解析失败）
+   */
+  static async getJSON<T = unknown>(
+    keyOrPattern: string
+  ): Promise<T | null | T[]> {
+    if (this.hasGlob(keyOrPattern)) {
+      const raws = await this.mgetByPattern(keyOrPattern);
+      const out: T[] = [];
+      for (const raw of raws) {
+        if (raw == null) continue;
+        try {
+          out.push(JSON.parse(raw) as T);
+        } catch {
+          // skip invalid json
+        }
+      }
+      return out;
+    }
+    const client = await this.ensureReady();
+    const raw = await client.get(this.key(keyOrPattern));
     if (raw == null) return null;
     try {
       return JSON.parse(raw) as T;
@@ -801,24 +848,75 @@ class Redis {
     return Number(result ?? 0);
   }
 
+  /**
+   * 将业务侧 pattern 转成 Redis MATCH（自动加 keyPrefix）。
+   * - 含 `*` / `?` / `[`：原样（再加前缀），如 `key1:key2:*` → `pangza:key1:key2:*`
+   * - 无通配符：视为前缀并补 `*`，如 `key1:key2:` → `pangza:key1:key2:*`
+   * - 空 / `*`：匹配当前 keyPrefix 下全部
+   */
+  static matchPattern(pattern?: string): string {
+    const prefix = this.config.keyPrefix ?? defaultRedisConfig.keyPrefix;
+    let raw = String(pattern ?? "").trim();
+    if (!raw || raw === "*") {
+      return `${prefix}*`;
+    }
+    if (!/[*?\[]/.test(raw)) {
+      raw = `${raw}*`;
+    }
+    return this.key(raw);
+  }
+
+  /**
+   * 列举 key（SCAN，不阻塞；生产环境优先于 KEYS）。
+   * @param pattern 通配符或前缀，例：`key1:key2:*`、`user:`、`*`
+   * @returns 默认去掉 keyPrefix 的逻辑 key，便于再传给 get/del
+   */
+  static async keys(
+    pattern: string = "*",
+    options?: { count?: number; stripPrefix?: boolean }
+  ): Promise<string[]> {
+    return this.scanKeys(pattern, options);
+  }
+
+  /** 同 keys；显式命名强调 SCAN 实现 */
+  static async scanKeys(
+    pattern: string = "*",
+    options?: { count?: number; stripPrefix?: boolean }
+  ): Promise<string[]> {
+    const client = await this.ensureReady();
+    const match = this.matchPattern(pattern);
+    const count = Math.max(1, options?.count ?? 100);
+    const strip = options?.stripPrefix !== false;
+    const prefix = this.config.keyPrefix ?? defaultRedisConfig.keyPrefix;
+
+    const out: string[] = [];
+    let cursor = "0";
+    do {
+      const reply = await client.scan(cursor, {
+        MATCH: match,
+        COUNT: count,
+      });
+      cursor = String(reply.cursor);
+      for (const k of (reply.keys as string[]) ?? []) {
+        if (strip && prefix && k.startsWith(prefix)) {
+          out.push(k.slice(prefix.length));
+        } else {
+          out.push(k);
+        }
+      }
+    } while (cursor !== "0");
+    return out;
+  }
+
   /** 按前缀扫描删除（@CacheEvict allEntries）；小规模缓存用 */
   static async deleteByPrefix(prefix: string): Promise<number> {
     const client = await this.ensureReady();
-    const full = this.key(prefix);
-    let cursor = "0";
-    let removed = 0;
-    do {
-      const reply = await client.scan(cursor, {
-        MATCH: `${full}*`,
-        COUNT: 100,
-      });
-      cursor = String(reply.cursor);
-      const keys = reply.keys as string[];
-      if (keys.length) {
-        removed += await client.del(keys);
-      }
-    } while (cursor !== "0");
-    return removed;
+    const keys = await this.scanKeys(prefix, {
+      stripPrefix: false,
+      count: 100,
+    });
+    if (!keys.length) return 0;
+    return client.del(keys);
   }
 }
 

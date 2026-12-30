@@ -1,6 +1,8 @@
+import "reflect-metadata";
 import {
   Container as InversifyContainer,
   decorate,
+  inject,
   injectable,
   type ServiceIdentifier,
 } from "inversify";
@@ -8,11 +10,28 @@ import {
 /** 可 new 的类构造函数（主注入 Token） */
 export type Ctor<T = any> = new (...args: any[]) => T;
 
+/** design:paramtypes 里无法作为注入 Token 的类型 */
+function isInjectableParamType(type: unknown): type is Ctor {
+  if (typeof type !== "function") return false;
+  if (
+    type === Object ||
+    type === Function ||
+    type === String ||
+    type === Number ||
+    type === Boolean ||
+    type === Array
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * 基于 Inversify 的 IoC 门面。
  *
  * 约定：
  * - **主标识是类**：`Container.get(UserService)` / `@Resource(UserService)`
+ * - **构造器可按类型自动注入**（需 emitDecoratorMetadata）：`constructor(readonly userService: UserService) {}`
  * - **字符串别名仅可选**：定时任务等 DB 配置的 beanName（`@Component("sysLogTask")`）
  * - 默认作用域：单例（Singleton）
  */
@@ -25,13 +44,40 @@ class AppContainer {
   /** 已绑定的类（按注册顺序，供 ApplicationInit / Destroy 扫描） */
   private readonly boundClasses: Ctor[] = [];
 
-  /** 确保类带 @injectable；已装饰则忽略 */
+  /** 已做过 design:paramtypes → @inject 的类 */
+  private readonly ctorAutoInjected = new WeakSet<Function>();
+
+  /**
+   * 确保类带 @injectable，并按 design:paramtypes 自动挂构造器 @inject(类)。
+   * 这样可写 `constructor(readonly userService: UserService)`，无需再写 @Inject / @Resource。
+   * 接口/类型擦除为 Object 的参数不会自动注入，请改用 `@Inject(Token)`。
+   */
   ensureInjectable(ctor: Ctor): void {
     try {
       decorate(injectable(), ctor);
     } catch {
       // Already decorated / cannot decorate again
     }
+    this.autoInjectConstructorParams(ctor);
+  }
+
+  /** 读取 TS 发射的 design:paramtypes，为每个类参数 decorate(inject(Type), ctor, index) */
+  private autoInjectConstructorParams(ctor: Ctor): void {
+    if (this.ctorAutoInjected.has(ctor)) return;
+    this.ctorAutoInjected.add(ctor);
+
+    const types =
+      (Reflect.getMetadata("design:paramtypes", ctor) as unknown[]) ?? [];
+    if (!types.length) return;
+
+    types.forEach((type, index) => {
+      if (!isInjectableParamType(type)) return;
+      try {
+        decorate(inject(type), ctor, index);
+      } catch {
+        // 已有 @Inject / 重复 decorate
+      }
+    });
   }
 
   /**

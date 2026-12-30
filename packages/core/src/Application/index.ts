@@ -5,7 +5,6 @@ import { PORT, trustProxy } from '../config';
 import ResponseData from '../utils/entity/ResponseData';
 import {
     AUTH_MIDDLEWARE_FLAG,
-    LOG_MIDDLEWARE_FLAG,
     REDIS_MODULE_FLAG,
     ORM_MODULE_FLAG,
     markRedisEnabled,
@@ -24,8 +23,34 @@ import {
     joinRoutePath,
     normalizeMappingPath,
 } from './metadata';
-import type { RouteOption } from './types';
+import {
+    recordRegisteredRoute,
+    listRegisteredRoutes,
+    clearRegisteredRoutes,
+    type RegisteredRoute,
+} from './routeCatalog';
+import type { ExpressRouteDef, ExpressRouteMethod, RouteOption } from './types';
 import { ParamType } from './types';
+
+const HTTP_ROUTE_METHODS = new Set(['get', 'post', 'put', 'delete']);
+
+/** getApp() 返回类型：HTTP 动词返回 ExpressRouteDef，其余仍为 Express */
+export type PangzaExpress = Omit<Express, 'get' | 'post' | 'put' | 'delete'> & {
+    get: ((name: string) => any) & ExpressRouteMethod;
+    post: ExpressRouteMethod;
+    put: ExpressRouteMethod;
+    delete: ExpressRouteMethod;
+};
+
+function isExpressRouteDef(value: unknown): value is ExpressRouteDef {
+    return (
+        !!value &&
+        typeof value === 'object' &&
+        (value as ExpressRouteDef).__pangzaRoute === true &&
+        typeof (value as ExpressRouteDef).path === 'string' &&
+        typeof (value as ExpressRouteDef).handler === 'function'
+    );
+}
 import {
     resolveCallbackArgs,
     resolveRawCallbackArgs,
@@ -70,9 +95,6 @@ function validateMod(): any {
 function authMod(): any {
     return optionalRequire('@pangza/auth');
 }
-function logMod(): any {
-    return optionalRequire('@pangza/log');
-}
 function redisMod(): any {
     return optionalRequire('@pangza/redis');
 }
@@ -94,6 +116,44 @@ const app: Express = express();
 app.set('trust proxy', trustProxy);
 
 const router = Router();
+
+/**
+ * getApp() 返回的代理：
+ * - get/post/put/delete(path, handler) → 返回 ExpressRouteDef（不直接挂 Express）
+ * - get(settingName) / use / listen / set 等仍透传到真实 Express
+ */
+const appProxy = new Proxy(app, {
+    get(target, prop, receiver) {
+        if (typeof prop === 'string' && HTTP_ROUTE_METHODS.has(prop as any)) {
+            return (...args: unknown[]) => {
+                // Express：app.get('trust proxy') 读设置
+                if (prop === 'get' && args.length === 1) {
+                    return (target as any).get(args[0]);
+                }
+                if (
+                    args.length >= 2 &&
+                    typeof args[0] === 'string' &&
+                    typeof args[args.length - 1] === 'function'
+                ) {
+                    const def: ExpressRouteDef = {
+                        __pangzaRoute: true,
+                        method: prop as ExpressRouteDef['method'],
+                        path: args[0],
+                        handler: args[args.length - 1] as (...args: any[]) => any,
+                    };
+                    return def;
+                }
+                // 非常规签名：交给原生 Express
+                return (target as any)[prop](...args);
+            };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        if (typeof value === 'function') {
+            return (value as Function).bind(target);
+        }
+        return value;
+    },
+}) as unknown as PangzaExpress;
 
 export function applicationStart() {
     return app.listen(PORT, () => {
@@ -124,11 +184,6 @@ function isAuthMiddleware(param: unknown): boolean {
     return typeof param === 'function' && !!(param as any)[AUTH_MIDDLEWARE_FLAG];
 }
 
-/** 判断中间件是否为 Log 模块 */
-function isLogMiddleware(param: unknown): boolean {
-    return typeof param === 'function' && !!(param as any)[LOG_MIDDLEWARE_FLAG];
-}
-
 function isRedisModule(param: unknown): boolean {
     return typeof param === 'function' && !!(param as any)[REDIS_MODULE_FLAG];
 }
@@ -137,30 +192,11 @@ function isOrmModule(param: unknown): boolean {
     return typeof param === 'function' && !!(param as any)[ORM_MODULE_FLAG];
 }
 
-function resolveLogStatus(error: unknown): string {
-    if (!error) return '200';
-    const ValidationError = validateMod()?.ValidationError;
-    if (ValidationError && error instanceof ValidationError) {
-        return String((error as any).code ?? 500);
-    }
-    const AuthError = authMod()?.AuthError;
-    const OrmError = ormMod()?.OrmError;
-    const GuardError = redisMod()?.GuardError;
-    for (const Ctor of [AuthError, OrmError, GuardError]) {
-        if (Ctor && error instanceof Ctor) {
-            return String((error as any).code ?? 500);
-        }
-    }
-    return '500';
-}
-
 export class Application {
     private static routerMounted = false;
     private static controllersLoaded = false;
     /** 是否已通过 registry 注册 Auth 中间件 */
     private static authRegistered = false;
-    /** 是否已通过 registry 注册 Log 中间件 */
-    private static logRegistered = false;
     /** 是否已 registry EnableRedis（或 Auth 绑定了 redis） */
     private static redisRegistered = false;
     /** 是否已 registry EnableOrm */
@@ -178,19 +214,19 @@ export class Application {
      */
     private static scanRoots: string[] = [];
 
-    static getApp() {
-        return app;
+    /**
+     * 底层 Express 实例（代理）。
+     * - `use` / `set` / `listen` / `get(setting)` 等透传
+     * - `get|post|put|delete(path, handler)` 返回 {@link ExpressRouteDef}，
+     *   须再经 {@link Application.registerRoute} 挂入框架路由（鉴权 / RouteOption / ResponseData）
+     */
+    static getApp(): PangzaExpress {
+        return appProxy;
     }
 
     /** 是否已注册 Auth 模块 */
     static hasAuth() {
         return this.authRegistered;
-    }
-
-    /** 是否已注册 Log 模块 */
-    static hasLog() {
-        const log = logMod();
-        return this.logRegistered || !!(log?.isLogRegistered?.());
     }
 
     /** 是否已启用 Redis（预热 / 连接校验） */
@@ -470,9 +506,6 @@ export class Application {
                     this.redisRegistered = true;
                     markRedisEnabled(true);
                 }
-            }
-            if (isLogMiddleware(item)) {
-                this.logRegistered = true;
             }
             if (isRedisModule(item)) {
                 this.redisRegistered = true;
@@ -768,45 +801,6 @@ export class Application {
         return { ok: false, missing: list[0] };
     }
 
-    /**
-     * 路由响应发送后异步写操作日志：
-     * - 不 await，不阻塞主业务与 HTTP 响应
-     * - setImmediate 再丢到下一事件循环，进一步与请求链路解耦
-     * - 写入失败只打日志，不影响已返回的业务结果
-     */
-    private static scheduleOperationLog(
-        req: Request,
-        option: RouteOption | undefined,
-        payload: {
-            result?: unknown;
-            error?: unknown;
-            startTime: number;
-        }
-    ) {
-        if (!option?.log || !this.hasLog()) return;
-        const log = logMod();
-        if (!log?.recordOperationLog) return;
-        const meta = option as RouteRuntimeMeta;
-        const logOption = option.log;
-        // 必须在请求结束前同步取 IP：setImmediate 后 socket 可能已释放
-        const clientIp = log.getClientIp?.(req) ?? "";
-        const userAgent = String(req.headers["user-agent"] || "");
-        const ctx = {
-            req,
-            option: logOption,
-            result: payload.result,
-            error: payload.error,
-            statusCode: resolveLogStatus(payload.error),
-            startTime: payload.startTime,
-            controllerName: meta.__controllerName,
-            clientIp,
-            userAgent,
-        };
-        setImmediate(() => {
-            void log.recordOperationLog(ctx);
-        });
-    }
-
     /** 限流 + 防重复提交（在鉴权之后、业务之前） */
     private static async applyRouteGuards(
         option: RouteOption | undefined,
@@ -843,8 +837,15 @@ export class Application {
         option?: RouteOption
     ) {
         const routePath = normalizeMappingPath(path);
+        const routeMeta = option as RouteRuntimeMeta | undefined;
+        recordRegisteredRoute({
+            method,
+            path: routePath,
+            option,
+            controllerName: routeMeta?.__controllerName,
+            handlerName: routeMeta?.__handlerName,
+        });
         router[method](routePath, async (req, response) => {
-            const startTime = Date.now();
             let result: unknown;
             let error: unknown;
             const meta = option as RouteRuntimeMeta | undefined;
@@ -933,11 +934,6 @@ export class Application {
                 await handleException(req, response, e);
             } finally {
                 await runHandlerAfterCompletion(req, response, handler, error);
-                this.scheduleOperationLog(req, option, {
-                    result: error ? undefined : result,
-                    error,
-                    startTime,
-                });
             }
         });
         return this;
@@ -958,11 +954,47 @@ export class Application {
     static DELETE<T>(path: string, callback: (...args: any[]) => T | Promise<T>, option?: RouteOption) {
         return this.mountRoute('delete', path, callback, option);
     }
+
+    /**
+     * 把 `getApp().get|post|put|delete(path, handler)` 得到的路由描述挂到框架容器。
+     * 与 {@link Application.GET} 相同管道：鉴权、限流、防重、拦截器、ResponseData 包装等。
+     *
+     * @example
+     * Application.registerRoute(
+     *   Application.getApp().get('/api/order/get', async () => {
+     *     return table('user').selectList();
+     *   }),
+     *   { auth: { ignore: true } }
+     * );
+     */
+    static registerRoute(
+        route: ExpressRouteDef,
+        option?: RouteOption
+    ): typeof Application {
+        if (!isExpressRouteDef(route)) {
+            throw new Error(
+                '[Application.registerRoute] 第一个参数须为 Application.getApp().get|post|put|delete(path, handler) 的返回值'
+            );
+        }
+        return this.mountRoute(route.method, route.path, route.handler, option);
+    }
 }
 
 export default Application;
 export { ParamType };
-export type { RouteOption, ApplicationInit, ApplicationDestroy } from './types';
+export type {
+    RouteOption,
+    RouteApiOption,
+    RouteApiParam,
+    RouteApiParamIn,
+    RouteApiParamType,
+    ExpressRouteDef,
+    ExpressRouteMethod,
+    ApplicationInit,
+    ApplicationDestroy,
+} from './types';
+export type { RegisteredRoute } from './routeCatalog';
+export { listRegisteredRoutes, clearRegisteredRoutes };
 export type {
     RequestInterceptor,
     ResponseInterceptor,
@@ -996,7 +1028,6 @@ export {
     AuthCheckRole,
     AuthCheckPermission,
     AuthIgnore,
-    Log,
     Flux,
     RequestBody,
     RequestQuery,

@@ -41,7 +41,7 @@ export function Cacheable(option: CacheableOption = {}): MethodDecorator {
     descriptor.value = async function (this: unknown, ...args: unknown[]) {
       const cacheKey = resolveCacheKey(target, propertyKey, option, args);
       const hit = await Redis.getJSON(cacheKey);
-      if (hit !== null) return hit;
+      if (hit !== null && !Array.isArray(hit)) return hit;
       const result = await original.apply(this, args);
       const ttl = option.ttl ?? 60;
       if (result !== undefined) {

@@ -19,7 +19,7 @@ export class RedissonCountDownLatch implements RCountDownLatch {
   }
 
   async getCount(): Promise<number> {
-    const v = await Redis.get(`countdown:${this.name}`);
+    const v = (await Redis.get(`countdown:${this.name}`)) as string | null;
     return v == null ? 0 : Number(v);
   }
 

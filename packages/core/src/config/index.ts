@@ -55,11 +55,8 @@ interface AppYaml {
     };
   };
   upload?: { path?: string; urlPrefix?: string };
-  datasource?: {
-    default?: DatasourceYaml;
-    postgresql?: DatasourceYaml;
-    sqlserver?: DatasourceYaml;
-  };
+  /** YAML 键即为数据源名（default / postgresql / mysql / 自定义均可） */
+  datasource?: Record<string, DatasourceYaml | undefined>;
   orm?: {
     logicDelete?: boolean;
     logicDeleteField?: string;
@@ -401,39 +398,152 @@ export const mysqlConfig = {
   connectionLimit: defaultDs.connectionLimit,
 };
 
-const pgDs = mapDatasource(appYaml.datasource?.postgresql, {
-  type: "postgresql",
-  user: "postgres",
-  database: "pangza",
-  port: 5432,
-});
+function defaultsForDatasourceKey(key: string): {
+  type: string;
+  user: string;
+  database: string;
+  port?: number;
+} {
+  const k = key.trim().toLowerCase();
+  if (k === "postgresql" || k === "postgres" || k === "pg") {
+    return { type: "postgresql", user: "postgres", database: "pangza", port: 5432 };
+  }
+  if (k === "sqlserver" || k === "mssql") {
+    return { type: "sqlserver", user: "sa", database: "pangza", port: 1433 };
+  }
+  return { type: "mysql", user: "root", database: "pangza", port: 3306 };
+}
 
-/** PostgreSQL 附加数据源（host 非空且未 enabled: false 时注册为 "postgresql"） */
-export const postgresqlConfig = {
-  host: pgDs.enabled ? pgDs.host : "",
-  port: pgDs.port,
-  user: pgDs.user,
-  password: pgDs.password,
-  database: pgDs.database,
-  connectionLimit: pgDs.connectionLimit,
+/** 命名数据源（与 YAML datasource.<键> 一一对应；键名即 Db 注册名） */
+export type NamedDatasourceConfig = {
+  name: string;
+  type: string;
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  database: string;
+  connectionLimit: number;
+  /** 是否由 Db.ensureDefault 自动注册 */
+  autoRegister: boolean;
 };
 
-const mssqlDs = mapDatasource(appYaml.datasource?.sqlserver, {
-  type: "sqlserver",
-  user: "sa",
-  database: "pangza",
-  port: 1433,
-});
+/**
+ * 扫描 application.yaml 的 datasource.*：
+ * - `default`：始终 autoRegister（host 空则 127.0.0.1）
+ * - 其它键：host 非空且未 `enabled: false` 时 autoRegister（键名即注册名，如 mysql / report）
+ */
+export const namedDatasourceConfigs: NamedDatasourceConfig[] = (() => {
+  const root = appYaml.datasource;
+  if (!root || typeof root !== "object") {
+    return [
+      {
+        name: "default",
+        type: mysqlConfig.type,
+        host: mysqlConfig.host,
+        port: mysqlConfig.port,
+        user: mysqlConfig.user,
+        password: mysqlConfig.password,
+        database: mysqlConfig.database,
+        connectionLimit: mysqlConfig.connectionLimit,
+        autoRegister: true,
+      },
+    ];
+  }
 
-/** SQL Server 附加数据源（host 非空且未 enabled: false 时注册为 "sqlserver"） */
-export const mssqlConfig = {
-  host: mssqlDs.enabled ? mssqlDs.host : "",
-  port: mssqlDs.port,
-  user: mssqlDs.user,
-  password: mssqlDs.password,
-  database: mssqlDs.database,
-  connectionLimit: mssqlDs.connectionLimit,
-};
+  const out: NamedDatasourceConfig[] = [];
+  const seen = new Set<string>();
+
+  for (const [rawName, raw] of Object.entries(root)) {
+    const name = rawName.trim();
+    if (!name || seen.has(name)) continue;
+    if (raw == null || typeof raw !== "object" || Array.isArray(raw)) continue;
+    seen.add(name);
+
+    const isDefault = name === "default";
+    const mapped = mapDatasource(raw as DatasourceYaml, defaultsForDatasourceKey(name));
+    const host = isDefault ? mapped.host || "127.0.0.1" : mapped.host;
+    const autoRegister = isDefault || mapped.enabled;
+
+    out.push({
+      name,
+      type: mapped.type || (isDefault ? "mysql" : defaultsForDatasourceKey(name).type),
+      host,
+      port: mapped.port,
+      user: mapped.user,
+      password: mapped.password,
+      database: mapped.database,
+      connectionLimit: mapped.connectionLimit,
+      autoRegister,
+    });
+  }
+
+  if (!seen.has("default")) {
+    out.unshift({
+      name: "default",
+      type: mysqlConfig.type,
+      host: mysqlConfig.host,
+      port: mysqlConfig.port,
+      user: mysqlConfig.user,
+      password: mysqlConfig.password,
+      database: mysqlConfig.database,
+      connectionLimit: mysqlConfig.connectionLimit,
+      autoRegister: true,
+    });
+  }
+
+  return out;
+})();
+
+function namedDs(name: string): NamedDatasourceConfig | undefined {
+  return namedDatasourceConfigs.find((c) => c.name === name);
+}
+
+/** @deprecated 兼容旧代码：等同 namedDatasourceConfigs 中的 postgresql（未配置则 host 空） */
+export const postgresqlConfig = (() => {
+  const c = namedDs("postgresql");
+  if (c?.autoRegister) {
+    return {
+      host: c.host,
+      port: c.port,
+      user: c.user,
+      password: c.password,
+      database: c.database,
+      connectionLimit: c.connectionLimit,
+    };
+  }
+  return {
+    host: "",
+    port: 5432,
+    user: "postgres",
+    password: "",
+    database: "pangza",
+    connectionLimit: 10,
+  };
+})();
+
+/** @deprecated 兼容旧代码：等同 namedDatasourceConfigs 中的 sqlserver */
+export const mssqlConfig = (() => {
+  const c = namedDs("sqlserver");
+  if (c?.autoRegister) {
+    return {
+      host: c.host,
+      port: c.port,
+      user: c.user,
+      password: c.password,
+      database: c.database,
+      connectionLimit: c.connectionLimit,
+    };
+  }
+  return {
+    host: "",
+    port: 1433,
+    user: "sa",
+    password: "",
+    database: "pangza",
+    connectionLimit: 10,
+  };
+})();
 
 /** 上传目录（相对路径相对项目根目录） */
 export const UPLOAD_PATH = (() => {
